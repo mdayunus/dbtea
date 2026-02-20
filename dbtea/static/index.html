@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>dbtea — dbt Lineage</title>
+<script src="https://unpkg.com/cytoscape@3.28.1/dist/cytoscape.min.js"></script>
+<script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
+<script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/sql.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; height: 100vh; overflow: hidden; background: #f8f9fa; }
+  #cy { flex: 1; }
+  #search-bar { position: absolute; top: 12px; left: 12px; z-index: 10; display: flex; gap: 8px; align-items: center; }
+  #search-bar input { padding: 8px 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; width: 260px; background: #fff; }
+  #search-bar input:focus { outline: none; border-color: #4a90d9; box-shadow: 0 0 0 2px rgba(74,144,217,0.2); }
+  #search-bar kbd { font-size: 11px; padding: 2px 6px; border: 1px solid #ccc; border-radius: 3px; background: #eee; color: #666; }
+  #panel { width: 0; overflow: hidden; transition: width 0.2s; background: #fff; border-left: 1px solid #ddd; display: flex; flex-direction: column; }
+  #panel.open { width: 420px; }
+  #panel-header { padding: 16px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; }
+  #panel-header h2 { font-size: 16px; font-weight: 600; word-break: break-all; }
+  #panel-close { background: none; border: none; font-size: 20px; cursor: pointer; color: #666; padding: 4px 8px; }
+  #panel-close:hover { color: #333; }
+  #panel-body { padding: 16px; overflow-y: auto; flex: 1; }
+  #panel-body .meta { margin-bottom: 16px; }
+  #panel-body .meta dt { font-size: 11px; text-transform: uppercase; color: #888; margin-top: 8px; }
+  #panel-body .meta dd { font-size: 14px; color: #333; }
+  #panel-body pre { border-radius: 6px; overflow-x: auto; }
+  #panel-body pre code { font-size: 13px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+  .badge-model { background: #dbeafe; color: #1e40af; }
+  .badge-source { background: #dcfce7; color: #166534; }
+</style>
+</head>
+<body>
+
+<div id="search-bar">
+  <input id="search" type="text" placeholder="Search models and sources…">
+  <kbd>/</kbd>
+</div>
+<div id="cy"></div>
+<div id="panel">
+  <div id="panel-header">
+    <h2 id="panel-title"></h2>
+    <button id="panel-close">&times;</button>
+  </div>
+  <div id="panel-body"></div>
+</div>
+
+<script>
+(async function() {
+  const resp = await fetch("/api/lineage");
+  const data = await resp.json();
+
+  const elements = [];
+  data.nodes.forEach(n => {
+    elements.push({ data: { id: n.id, label: n.name, resource_type: n.resource_type } });
+  });
+  data.edges.forEach(e => {
+    elements.push({ data: { source: e.source, target: e.target } });
+  });
+
+  const cy = cytoscape({
+    container: document.getElementById("cy"),
+    elements: elements,
+    layout: {
+      name: "dagre",
+      rankDir: "LR",
+      nodeSep: 40,
+      rankSep: 80,
+      edgeSep: 10
+    },
+    style: [
+      {
+        selector: "node[resource_type='model']",
+        style: {
+          "label": "data(label)",
+          "shape": "round-rectangle",
+          "background-color": "#4a90d9",
+          "color": "#1e3a5f",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "12px",
+          "width": "label",
+          "height": 32,
+          "padding": "8px",
+          "text-wrap": "none",
+          "border-width": 0
+        }
+      },
+      {
+        selector: "node[resource_type='source']",
+        style: {
+          "label": "data(label)",
+          "shape": "ellipse",
+          "background-color": "#34d399",
+          "color": "#064e3b",
+          "text-valign": "center",
+          "text-halign": "center",
+          "font-size": "12px",
+          "width": "label",
+          "height": 32,
+          "padding": "8px",
+          "text-wrap": "none",
+          "border-width": 0
+        }
+      },
+      {
+        selector: "edge",
+        style: {
+          "width": 1.5,
+          "line-color": "#94a3b8",
+          "target-arrow-color": "#94a3b8",
+          "target-arrow-shape": "triangle",
+          "curve-style": "bezier",
+          "arrow-scale": 0.8
+        }
+      },
+      {
+        selector: "node.dimmed",
+        style: { "opacity": 0.15 }
+      },
+      {
+        selector: "edge.dimmed",
+        style: { "opacity": 0.08 }
+      },
+      {
+        selector: "node.highlighted",
+        style: { "border-width": 3, "border-color": "#f59e0b" }
+      }
+    ],
+    minZoom: 0.1,
+    maxZoom: 3,
+    wheelSensitivity: 0.3
+  });
+
+  // Click node → show detail panel
+  const panel = document.getElementById("panel");
+  const panelTitle = document.getElementById("panel-title");
+  const panelBody = document.getElementById("panel-body");
+
+  cy.on("tap", "node", async function(evt) {
+    const nodeId = evt.target.id();
+    const res = await fetch("/api/node/" + encodeURIComponent(nodeId));
+    const detail = await res.json();
+
+    const badgeClass = detail.resource_type === "model" ? "badge-model" : "badge-source";
+    panelTitle.innerHTML = `<span class="badge ${badgeClass}">${detail.resource_type}</span> ${detail.name}`;
+
+    let html = '<dl class="meta">';
+    if (detail.schema) html += `<dt>Schema</dt><dd>${detail.database ? detail.database + "." : ""}${detail.schema}</dd>`;
+    if (detail.path) html += `<dt>Path</dt><dd>${detail.path}</dd>`;
+    if (detail.description) html += `<dt>Description</dt><dd>${detail.description}</dd>`;
+    html += "</dl>";
+
+    if (detail.compiled_sql) {
+      const escaped = detail.compiled_sql.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+      html += `<pre><code class="language-sql">${escaped}</code></pre>`;
+    } else {
+      html += '<p style="color:#888;font-size:13px;">No compiled SQL available.</p>';
+    }
+
+    panelBody.innerHTML = html;
+    panelBody.querySelectorAll("pre code").forEach(el => hljs.highlightElement(el));
+    panel.classList.add("open");
+  });
+
+  // Click background → close panel
+  cy.on("tap", function(evt) {
+    if (evt.target === cy) panel.classList.remove("open");
+  });
+
+  document.getElementById("panel-close").addEventListener("click", () => {
+    panel.classList.remove("open");
+  });
+
+  // Search
+  const searchInput = document.getElementById("search");
+
+  function applySearch() {
+    const q = searchInput.value.trim().toLowerCase();
+    if (!q) {
+      cy.elements().removeClass("dimmed highlighted");
+      return;
+    }
+    cy.elements().addClass("dimmed").removeClass("highlighted");
+    const matched = cy.nodes().filter(n => n.data("label").toLowerCase().includes(q));
+    matched.removeClass("dimmed").addClass("highlighted");
+    matched.connectedEdges().removeClass("dimmed");
+    if (matched.length > 0) {
+      cy.animate({ fit: { eles: matched, padding: 60 } }, { duration: 300 });
+    }
+  }
+
+  searchInput.addEventListener("input", applySearch);
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && document.activeElement !== searchInput) {
+      e.preventDefault();
+      searchInput.focus();
+    }
+    if (e.key === "Escape") {
+      searchInput.value = "";
+      searchInput.blur();
+      applySearch();
+      panel.classList.remove("open");
+    }
+  });
+})();
+</script>
+</body>
+</html>
